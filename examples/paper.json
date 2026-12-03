@@ -1,0 +1,108 @@
+{
+  "chain": {
+    "name": "Doubly linked lists",
+    "properties": [
+      "AF c2",
+      "A(c1 U c2)",
+      {
+        "label": "Red until blue (Büchi automaton)",
+        "automaton": "red-until-blue.ba"
+      }
+    ]
+  },
+  "ipv4_zeroconf": {
+    "name": "IPv4 zeroconf",
+    "properties": [
+      "EX c1",
+      "AG EX c1",
+      "EX c2",
+      "AG EX c2",
+      "EFG c2",
+      "AFG c2",
+      "EF c1",
+      "AG EF c1",
+      "AFG c2 | AG EF c1",
+      "G>0 c2",
+      "F>0(G>0 c2)",
+      "F>0 c1",
+      "G=1(F>0 c1)",
+      "G>0(!c1)",
+      "F>0 c2",
+      "G>0(F>0 c2)",
+      "X>0 c2",
+      "X>0(X>0 c2)",
+      "X>0(X>0(X>0 c2))",
+      "X=1(c1 | c2)",
+      "X>0(!c2 & F>0 c2)",
+      "F>0(X=1(c1 | c2) & X>0(!c2 & F>0 c2))",
+      "G=1(F>0(X=1(c1 | c2) & X>0(!c2 & F>0 c2)))"
+    ]
+  },
+  "trees": {
+    "name": "Trees of arbitrary arity",
+    "properties": [
+      "!E(c2 U !c2)",
+      "EF c2",
+      "EX !c2",
+      "EF c2 & EX !c2",
+      "!AG(EF c2 & EX !c2)",
+      "!(EF c2)",
+      "AG(c1 | !c2)",
+      "AG !c1",
+      "!(EF c2) & AG(c1 | !c2) & (AG !c1)"
+    ]
+  },
+  "spgs": {
+    "name": "Series-parallel graphs",
+    "properties": [
+      "!E(c2 U !c2)",
+      "EF c2",
+      "EX !c2",
+      "EF c2 & EX !c2",
+      "!AG(EF c2 & EX !c2)",
+      "!(EF c2)",
+      "AG(c1 | !c2)",
+      "AG !c1",
+      "!(EF c2) & AG(c1 | !c2) & (AG !c1)"
+    ]
+  },
+  "sierp": {
+    "name": "Sierpiński triangles",
+    "properties": [
+      "EF c2",
+      "AG EF c2",
+      "EF c3",
+      "AG EF c3",
+      "EG c2",
+      "EF EG c2",
+      "EX c2",
+      "EX c3",
+      "EX c2 & EX c3"
+    ]
+  },
+  "robbery": {
+    "name": "Bank attack trees",
+    "properties": [
+      "EF c1",
+      "AG !c3",
+      {
+        "label": "EX≤2 (c1 | c2 | c3)",
+        "formula": "E((c1 | c2 | c3) | X(c1 | c2 | c3) | XX(c1 | c2 | c3))"
+      },
+      "EF c3",
+      {
+        "label": "EX≤2 (c1 | c2 | c3) -> EF c3",
+        "formula": "E((c1 | c2 | c3) | X(c1 | c2 | c3) | XX(c1 | c2 | c3)) -> EF c3"
+      }
+    ]
+  },
+  "dining_cryptographers": {
+    "name": "Dining cryptographers",
+    "properties": [
+      {
+        "label": "Protocol correctness",
+        "automaton": "dining-correctness.ba"
+      }
+    ]
+  }
+}

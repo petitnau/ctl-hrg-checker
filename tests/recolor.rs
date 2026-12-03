@@ -145,7 +145,7 @@ fn compare(src: &str, query: &str, depth: u8, oracle: impl Fn(&Lts) -> Vec<bool>
     assert_eq!(roundtrip.to_hrg(), result.grammar.to_hrg());
 }
 const CHAIN: &str = include_str!("../examples/chain.hrg");
-const DISCONNECTED: &str = include_str!("../examples/chain_disc.hrg");
+const DISCONNECTED: &str = include_str!("fixtures/chain_disc.hrg");
 const EVENTUALLY: &str = "initial 0\naccept 1\n0 * -> 0\n0 c2 -> 1\n1 * -> 1";
 #[test]
 fn chains_and_contexts() {
@@ -248,10 +248,7 @@ fn existing_grammar_files_parse() {
         "spgs",
         "trees",
     ] {
-        let path = format!(
-            "{}/examples/{name}.hrg",
-            env!("CARGO_MANIFEST_DIR")
-        );
+        let path = format!("{}/examples/{name}.hrg", env!("CARGO_MANIFEST_DIR"));
         let g = Grammar::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert!(!g.rules.is_empty(), "{name}");
     }
@@ -320,4 +317,30 @@ fn ltl_on_small_lassos() {
             }
         }
     }
+}
+
+#[test]
+fn qualitative_paper_properties_and_protocol_automaton() {
+    // Staying in the blue self-loop is possible, but leaving it has positive
+    // probability at each visit. The probability of staying forever is zero.
+    let leak = "0: (0:2) --> (0:2); (0:2) --> (1:) --> (1:)";
+    let at_root = |graph, query| check(graph, query).unwrap().vertex_results()[&(1, 0)];
+    assert_eq!(at_root(leak, "EG c2"), (true, false));
+    assert_eq!(at_root(leak, "G>0 c2"), (false, true));
+    let closed = "0: (0:2) --> (1:2) --> (1:2); (0:2) --> (2:) --> (2:)";
+    for q in ["G>0 c2", "F>0 c2", "X>0 c2"] {
+        assert_eq!(at_root(closed, q), (true, false));
+    }
+    for q in ["G=1 c2", "X=1 c2"] {
+        assert_eq!(at_root(closed, q), (false, true));
+    }
+    let correctness = include_str!("../examples/dining-correctness.ba");
+    assert_eq!(
+        at_root("0: (0:3) --> (1:2) --> (2:4) --> (2:4)", correctness),
+        (true, false)
+    );
+    assert_eq!(
+        at_root("0: (0:3) --> (1:2) --> (2:3) --> (2:3)", correctness),
+        (false, true)
+    );
 }

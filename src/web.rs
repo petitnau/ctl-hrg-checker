@@ -19,6 +19,10 @@ extern "C" {
         origins: *const u32,
     );
     fn catalog(symbols: *const u32, count: usize, starts: *const u32, start_count: usize);
+    fn editor_rule(symbol: usize, arity: usize);
+    fn editor_vertex(id: usize, colors: *const u32, count: usize);
+    fn editor_edge(from: usize, to: usize);
+    fn editor_hole(id: usize, symbol: usize, ports: *const usize, count: usize);
     fn drawing(dot: *const u8, len: usize, holes: *const u32, words: usize);
     fn error(text: *const u8, len: usize);
 }
@@ -65,13 +69,31 @@ pub extern "C" fn run(grammar_len: usize, query_len: usize) -> bool {
         let q = input(1, query_len)?;
         check_with(&g, &q, publish)
     })();
-    if let Err(message) = checked {
-        unsafe {
-            error(message.as_ptr(), message.len());
+    match checked {
+        Ok(result) => {
+            publish_catalog(&result.grammar);
+            describe_rules(&result.grammar);
+            true
         }
-        false
-    } else {
-        true
+        Err(message) => {
+            unsafe {
+                error(message.as_ptr(), message.len());
+            }
+            false
+        }
+    }
+}
+
+fn publish_catalog(g: &Grammar) {
+    let symbols: Vec<_> = g.rules.iter().map(|r| r.symbol as u32).collect();
+    let starts: Vec<_> = g.starts.iter().map(|s| *s as u32).collect();
+    unsafe {
+        catalog(
+            symbols.as_ptr(),
+            symbols.len(),
+            starts.as_ptr(),
+            starts.len(),
+        );
     }
 }
 
@@ -84,16 +106,7 @@ pub extern "C" fn load_diagram(len: usize) -> *mut Grammar {
         .and_then(|s| Grammar::parse(&s));
     match parsed {
         Ok(g) => {
-            let symbols: Vec<_> = g.rules.iter().map(|r| r.symbol as u32).collect();
-            let starts: Vec<_> = g.starts.iter().map(|s| *s as u32).collect();
-            unsafe {
-                catalog(
-                    symbols.as_ptr(),
-                    symbols.len(),
-                    starts.as_ptr(),
-                    starts.len(),
-                );
-            }
+            publish_catalog(&g);
             Box::into_raw(Box::new(g))
         }
         Err(e) => {
@@ -101,6 +114,24 @@ pub extern "C" fn load_diagram(len: usize) -> *mut Grammar {
                 error(e.as_ptr(), e.len());
             }
             core::ptr::null_mut()
+        }
+    }
+}
+
+// The editor uses the same parsed rule bodies and vertex indices as the checker.
+#[no_mangle]
+pub extern "C" fn describe_rules(g: &Grammar) {
+    for rule in &g.rules {
+        unsafe { editor_rule(rule.symbol, rule.arity) };
+        for (id, colors) in &rule.vertices {
+            let colors: Vec<u32> = colors.iter().map(|&c| c as u32).collect();
+            unsafe { editor_vertex(*id, colors.as_ptr(), colors.len()) };
+        }
+        for &(from, to) in &rule.edges {
+            unsafe { editor_edge(from, to) };
+        }
+        for hole in &rule.holes {
+            unsafe { editor_hole(hole.id, hole.symbol, hole.ports.as_ptr(), hole.ports.len()) };
         }
     }
 }

@@ -4,11 +4,25 @@
 
 Open `web/index.html` to try the checker, or copy that single file to a static website. It embeds the Rust checker, the Graphviz renderer, and the examples, including all six benchmark grammars from the paper. Checking and drawing both run offline in the browser. Stop terminates an active property check.
 
-## Explore a grammar
+## Draw a grammar
 
-The diagram opens on an input production. Arrows show transitions, diamonds are external ports, and boxes are hyperedges. Each dashed line carries its attachment position. To follow a derivation, click a hyperedge, choose a matching production under **Replace with**, and click **Expand**. A label such as `v0@2` identifies local vertex 0 introduced by the second expansion. **Undo expansion** takes you back one step. **Save SVG** exports the current diagram at any depth.
+The grammar overview groups productions by nonterminal. **+ Symbol** creates the next available symbol with zero ports and an empty production. **+ Rule** adds an alternative for that symbol. Click a drawing to edit it, or use the × on its thumbnail to delete it.
 
-To see why the checker splits a production, choose **Disconnected chain**, enter `EF c2`, and click **Check property**. Under **Source production**, choose rule 1. Switch **Refined rule** from rule 1 to rule 2. Vertex `v0` has a double outline in the first, where it can reach `c2`, and a single outline in the second. The table reports “Some occurrences” for that vertex across the family. For a nested formula such as `AG EF c2`, use **View** to inspect the recoloring for each subformula.
+Use **−** and **+** beneath a symbol to change its arity across every alternative and occurrence. Increasing it leaves each new attachment open. Decreasing it removes trailing attachments. If a removed external port still carries a transition or attachment inside a production, it becomes a local vertex. The star beside a zero-port symbol toggles its start status. Adding a port unsets that status. **Undo edit** reverses the entire change.
+
+Choose **New grammar** or open an example. Double-click empty space to place a vertex. Hover near a vertex to reveal its round handle below it. Drag the handle onto another vertex to draw a transition, back onto itself for a self-loop, or into empty space to create a connected vertex. Drag a vertex to move it. Select a vertex to change its colors, or select a transition and press Delete to remove it. Drag the background to pan.
+
+The floating toolbar at the lower left of the canvas has tools for selection, vertices, transitions, and hyperedges. Click **Add hyperedge** to open the symbol grid. Choose a tile and click the canvas, or drag the tile into place. Each numbered port starts unwired. Right-clicking an empty spot opens the same grid at that location. Drag a socket onto a vertex or external port to connect it, or onto empty space to disconnect it. Deleting a vertex also frees any sockets attached to it. An incomplete production has a red border. Checking becomes available when every socket is connected. The sockets follow their vertices around the hyperedge border. Ports that share a vertex stay individually selectable.
+
+The **Colors** control in the grammar header sets the available vertex labels. The minus button removes the last color and its labels. **Undo** and **Redo** cover grammar edits and vertex moves. The floating toolbar also includes zoom, fit, and SVG export. Layout coordinates belong to the current editing session.
+
+## Inspect the results
+
+Choose an **Example**, select its **Property**, and click **Check property**. The gallery contains the doubly linked list example and the six benchmark families. Each property menu starts with the selected family’s cases and then lists the other paper properties. The presets cover the full evaluation table, including the IPv4 qualitative queries and the dining cryptographers’ correctness automaton. In the last robbery implication the consequent is `EF c3`, as printed in the paper.
+
+Select a concrete vertex in any production and toggle **Initial** to mark it with an incoming arrow. The examples start with `v0` marked in each start production. New grammars start without marks. The page header reports how many generated graphs satisfy the property from every initial vertex and how many have at least one satisfying initial vertex. These quantify over each complete graph before comparing graphs. A graph with no initial vertices satisfies the universal condition vacuously and fails the existential condition. Changing the marks updates both answers immediately.
+
+Click a result production to see it at full size. The graph uses the input rule’s layout. Red marks a vertex where the property is false in that rule. A single green ring marks a true vertex whose truth varies among occurrences of the same input vertex. Two green rings mark a vertex satisfying the property in every occurrence. The result supports zoom, fit and SVG export. For a nested property, **View** selects a subformula.
 
 ## Command line
 
@@ -16,7 +30,7 @@ Run these commands from the repository root.
 
 ```sh
 cargo run --release -- examples/chain.hrg 'AF c2'
-cargo run --release -- examples/chain_disc.hrg 'AG EF c2'
+cargo run --release -- examples/trees.hrg 'EF c2'
 cargo run --release -- examples/chain.hrg --property examples/eventually-c2.ba
 ```
 
@@ -56,7 +70,7 @@ Finite word profiles record which automaton-state pairs admit runs with and with
 
 The CTL* frontend recolors nested state formulas and translates the remaining path formula using an LTL tableau with one fairness obligation per until. After a path step, partition refinement merges symbols having the same colored production alternatives and ordered child blocks. Its purpose is to reduce intermediate grammars. Complex formulas and large interfaces can still produce large profile sets and grammars.
 
-The implementation covers CTL* and direct Büchi queries. The old tool’s qPCTL syntax, witness extraction, and finite/infinite family counts are outside this version.
+The checker also accepts the qualitative operators used in the paper’s finite Markov chain benchmarks: `X>0`, `X=1`, `F>0`, `G=1`, and `G>0`. In particular, `G>0 p` reduces to `E(p U AG p)` on a finite Markov chain with positive probabilities on its transitions.
 
 ## Build and test
 

@@ -1,175 +1,138 @@
-// Keep layout and checking in separate workers so browsing a grammar never waits
-// on a long property check. Only the selected production or derivation is laid out.
+// Layout runs independently from property checking. Only importing a grammar
+// needs a worker for the editor. Subsequent edits use its existing coordinates.
+function saveSvg(svg,filename) {
+    const link=document.createElement('a');
+    const href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'}));
+    link.href=href; link.download=filename+'.svg'; link.click();
+    setTimeout(()=>URL.revokeObjectURL(href),1000);
+}
+const verdictLabels = {
+    false:'False in this rule',
+    sometimes:'True here, varies by occurrence',
+    always:'True in every occurrence'
+};
 const diagram = (() => {
-    const layer = el('diagram-layer'), source = el('source-rule'), variant = el('variant-rule');
-    const frontier = el('frontier'), replacement = el('expansion-rule'), canvas = el('diagram-canvas');
-    const url = URL.createObjectURL(new Blob([el('viz-source').textContent, '\n', el('worker-source').textContent],
-        { type: 'text/javascript' }));
-    let active, timer, grammarText, stage, symbols = [], starts = new Set(), sourceSymbols = [];
-    let variants = new Map(), bySymbol = new Map(), wantedSource = 1, steps = [], holes = [];
-    let svg, scale = 1, request = 0, pending = false;
-
-    const status = message => { el('diagram-status').textContent = message; };
-    function emptyDrawing() {
-        svg = null; holes = [];
-        el('drawing').replaceChildren(); el('svg-save').disabled = true;
-        el('expand-controls').hidden = true; el('undo-step').hidden = !steps.length;
-        el('diagram-hint').textContent = '';
-        for (const id of ['zoom-out', 'zoom-fit', 'zoom-in']) el(id).disabled = true;
+    const url=URL.createObjectURL(new Blob([el('viz-source').textContent,'\n',el('worker-source').textContent],
+        {type:'text/javascript'}));
+    let inputWorker, resultWorker, resultRules=[], currentRule=0, svg, scale=1;
+    const wasm=el('wasm').textContent.trim(), canvas=el('result-canvas');
+    function loading(value) {
+        for (const id of ['productions','editor-tools','diagram-canvas','editor-inspector','hyperedge-picker','add-symbol','color-plus','color-minus']) el(id).inert=value;
+        el('productions').setAttribute('aria-busy',value);
+        inputPending=value; updateCheck();
     }
-    function options(select, choices) {
-        const items = document.createDocumentFragment();
-        for (const [id, label] of choices) items.append(new Option(label, String(id)));
-        select.replaceChildren(items);
-        select.disabled = !choices.length;
+    function cancelInput() {
+        inputWorker?.terminate(); inputWorker=null; loading(false);
+    }
+    function loadInput(example) {
+        cancelInput(); edited(); loading(true);
+        let w, catalog;
+        const layouts=[];
+        function fail(message) {
+            cancelInput(); el('example').value=exampleName;
+            el('error').textContent=message;
+        }
+        try { w=inputWorker=new Worker(url); } catch (e) {fail(String(e));return;}
+        function next() {
+            if (layouts.length < catalog.rules.length) w.postMessage({type:'preview',rule:layouts.length});
+            else { cancelInput(); editor.install(catalog,layouts,example); }
+        }
+        w.onerror=e=>{if(w===inputWorker) fail(e.message);};
+        w.onmessage=({data})=>{
+            if (w!==inputWorker) return;
+            if (data.type==='error') {fail(data.message);return;}
+            if (data.type==='catalog') {catalog=data; next();}
+            if (data.type==='preview' || data.type==='preview-error') {layouts.push(data.nodes || []); next();}
+        };
+        w.postMessage({type:'open',editable:true,wasm,grammar:examples[example].grammar});
+    }
+    const gallery=createProductionOverview(el('result-productions'),{selectRule:drawResult,points:i=>editor.rulePoints(resultRules[i].origin-1)},true);
+    for (const [verdict,label] of Object.entries(verdictLabels)) {
+        const item=document.createElement('span'), icon=document.createElement('i');
+        icon.dataset.verdict=verdict; icon.setAttribute('aria-hidden','true');
+        item.append(icon,label); el('verdict-legend').append(item);
+    }
+    function clearResult() {
+        resultWorker?.terminate(); resultWorker=null; svg=null; resultRules=[];
+        el('result-frame').hidden=el('verdict-legend').hidden=true;
+        el('diagram-status').textContent=''; gallery.clear(); el('drawing').replaceChildren();
+    }
+    function drawResult(index,resetZoom=true) {
+        const rule=resultRules[index], points=editor.rulePoints(rule.origin-1);
+        currentRule=index; gallery.select(index); if (resetZoom) scale=1;
+        const drawing=el('drawing');
+        drawing.replaceChildren(); el('result-frame').hidden=false;
+        svg=shape(drawing,'svg',{xmlns:'http://www.w3.org/2000/svg',role:'img',
+            'aria-label':'Result rule '+(index+1)+' for N'+rule.symbol+', from R'+rule.origin});
+        const marker=el('draw-tip').cloneNode(true); marker.id='result-tip'; shape(svg,'defs',{}).append(marker);
+        const scene=shape(svg,'g',{});
+        paintRule(scene,rule,points,{readOnly:true,marker:marker.id});
+        if (!scene.childElementCount) shape(scene,'text',{x:0,y:0,fill:'#466164','font-size':14},'Empty graph');
+        const box=scene.getBBox(), pad=24;
+        svg.setAttribute('viewBox',[box.x-pad,box.y-pad,box.width+2*pad,box.height+2*pad].join(' '));
+        fit(); if (resetZoom) canvas.scrollTo(0,0);
     }
     function fit() {
         if (!svg) return;
-        const box = svg.viewBox.baseVal;
-        const fitted = Math.min(1.35, Math.max(1, canvas.clientWidth - 20) / box.width, 445 / box.height);
-        svg.style.width = Math.ceil(box.width * fitted * scale) + 'px';
-        svg.style.height = Math.ceil(box.height * fitted * scale) + 'px';
+        const box=svg.viewBox.baseVal;
+        const ratio=Math.min(1.35,(canvas.clientWidth-18)/box.width,(canvas.clientHeight-50)/box.height)*scale;
+        svg.style.width=Math.max(1,box.width*ratio)+'px'; svg.style.height=Math.max(1,box.height*ratio)+'px';
     }
-    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe(canvas);
-    function zoom(factor) {
-        scale = factor === 0 ? 1 : Math.max(0.25, Math.min(8, scale * factor));
-        fit();
-    }
-    el('zoom-in').onclick = () => zoom(1.4);
-    el('zoom-out').onclick = () => zoom(1 / 1.4);
-    el('zoom-fit').onclick = () => zoom(0);
-
-    function ruleIndex() { return Number(variant.value); }
-    function selectHole() {
-        const h = holes.find(h => h.key === Number(frontier.value));
-        const choices = h ? (bySymbol.get(h.symbol) || []) : [];
-        options(replacement, choices.map(i => [i, 'Rule ' + (i+1) + (stage ? ' · source ' + stage.origins[i] : '')]));
-        el('expand').disabled = pending || choices.length === 0;
-        el('diagram-hint').textContent = h && !choices.length ? 'No production for N' + h.symbol + '.' : '';
-    }
-    frontier.onchange = selectHole;
-    el('expand').onclick = () => {
-        if (pending || el('expand').disabled) return;
-        steps.push([Number(frontier.value), Number(replacement.value)]); draw();
-    };
-    el('undo-step').onclick = () => { if (steps.length) { steps.pop(); draw(); } };
-
-    function draw() {
-        const ticket = ++request;
-        emptyDrawing();
-        if (!active || !symbols.length) return;
-        pending = true;
-        status('Drawing production…');
-        active.postMessage({ type: 'draw', rule: ruleIndex(), request: ticket, steps, color: stage?.color });
-    }
-    function selectSource() {
-        wantedSource = Number(source.value);
-        const available = variants.get(wantedSource) || [];
-        options(variant, available.map(i => [i, 'Rule ' + (i+1) + ' · N' + symbols[i] + (starts.has(symbols[i]) ? ' (start)' : '')]));
-        steps = []; scale = 1; draw();
-    }
-    source.onchange = selectSource;
-    variant.onchange = () => { steps = []; scale = 1; draw(); };
-    function catalog(data) {
-        symbols = data.symbols; starts = new Set(data.starts);
-        if (!stage) sourceSymbols = symbols;
-        variants = new Map(); bySymbol = new Map();
-        symbols.forEach((sym, i) => {
-            const origin = stage ? stage.origins[i] : i+1;
-            if (!variants.has(origin)) variants.set(origin, []);
-            variants.get(origin).push(i);
-            if (!bySymbol.has(sym)) bySymbol.set(sym, []);
-            bySymbol.get(sym).push(i);
+    new ResizeObserver(fit).observe(canvas);
+    function updateMarks(changedIndex) {
+        const marked=new Set(editor.initialVertices().map(([r,v])=>r+':'+v));
+        resultRules.forEach((rule,i)=>{
+            if (changedIndex!==undefined && rule.origin!==changedIndex+1) return;
+            for (const v of rule.vertices) v.initial=marked.has(rule.origin+':'+v.id);
+            if (changedIndex!==undefined) {
+                gallery.redrawVisible(i);
+                if (i===currentRule) drawResult(i,false);
+            }
         });
-        const keys = Array.from(variants.keys()).sort((a,b) => a-b);
-        options(source, keys.map(n => {
-            const sym = sourceSymbols[n-1];
-            return [n, 'Rule ' + n + (sym == null ? '' : ' · N' + sym) + (!stage && starts.has(sym) ? ' (start)' : '')];
-        }));
-        if (keys.length) {
-            const firstStart = symbols.findIndex(sym => starts.has(sym));
-            if (variants.has(wantedSource)) source.value = String(wantedSource);
-            else if (firstStart >= 0) source.value = String(stage ? stage.origins[firstStart] : firstStart+1);
-            selectSource();
-        } else {
-            options(variant, []); emptyDrawing(); status(stage ? 'No production occurs in a complete derivation.' : 'This grammar has no productions.');
-        }
     }
-    function show(data) {
-        const doc = new DOMParser().parseFromString(data.svg, 'image/svg+xml');
-        if (doc.documentElement.localName !== 'svg') { status('The diagram could not be displayed.'); return; }
-        const index = ruleIndex();
-        const description = (stage ? 'Refined rule ' : 'Input rule ') + (index+1) + ' · N' + symbols[index] +
-            (starts.has(symbols[index]) ? ' (start)' : '') +
-            (steps.length ? ' · ' + steps.length + (steps.length === 1 ? ' expansion' : ' expansions') : '');
-        svg = document.importNode(doc.documentElement, true);
-        svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', description);
-        const desc = document.createElementNS(svg.namespaceURI, 'desc');
-        desc.textContent = description + (stage ? '. Double outlines mark vertices satisfying ' + stage.name + '.' : '.') +
-            ' Diamonds are external ports. Dashed lines are numbered hyperedge attachments.';
-        svg.prepend(desc);
-        el('drawing').replaceChildren(svg); fit(); status(description);
-        el('svg-save').disabled = false;
-        for (const id of ['zoom-out', 'zoom-fit', 'zoom-in']) el(id).disabled = false;
-        holes = [];
-        for (let i = 0; i < data.holes.length; i += 4) {
-            const [key, local, symbol, occurrence] = data.holes.slice(i, i+4);
-            holes.push({key, symbol, label: 'h' + local + (occurrence ? '@' + occurrence : '') + ' · N' + symbol});
+    function showResult(stage) {
+        clearResult();
+        if (!stage.rules) {el('diagram-status').textContent='No complete derivation.';return;}
+        const fail=msg=>{clearResult(); el('diagram-status').textContent=msg;};
+        function display(data) {
+            // Each refined RHS inherits the source geometry and local vertex IDs.
+            const masks=new Map();
+            for (let i=0;i<stage.rows.length;i+=3) masks.set(stage.rows[i]+':'+stage.rows[i+1],stage.rows[i+2]);
+            const ranks=new Map();
+            resultRules=data.rules.map((rule,i)=>{
+                const origin=stage.origins[i]; ranks.set(rule.symbol,rule.arity);
+                const vertices=rule.vertices.map(v=>{
+                    const holds=v.colors.includes(stage.color);
+                    const verdict=!holds?'false':masks.get(origin+':'+v.id)===1?'always':'sometimes';
+                    return {...v,verdict,colors:v.colors.filter(c=>c!==stage.color)};
+                });
+                return {...rule,origin,vertices};
+            });
+            updateMarks();
+            gallery.build(resultRules,data.starts,ranks);
+            el('verdict-legend').hidden=false;
+            const start=new Set(data.starts);
+            drawResult(Math.max(0,resultRules.findIndex(rule=>start.has(rule.symbol))));
         }
-        options(frontier, holes.map(h => [h.key, h.label]));
-        el('expand-controls').hidden = !holes.length;
-        selectHole();
-        if (!holes.length) {
-            el('diagram-hint').textContent = svg.querySelector('g.node') ? 'Fully expanded.' : 'This graph is empty.';
-        }
-        svg.onclick = event => {
-            const node = event.target.closest('[id^="hole-"]');
-            if (node) { frontier.value = node.id.slice(5); selectHole(); replacement.focus(); }
+        if (stage.catalog) {display(stage.catalog);return;}
+        let w;
+        try { w=resultWorker=new Worker(url); } catch(e) {fail(String(e)); return;}
+        w.onerror=e=>{if(w===resultWorker) fail(e.message);};
+        w.onmessage=({data})=>{
+            if (w!==resultWorker) return;
+            if (data.type==='error') {fail(data.message);return;}
+            if (data.type!=='catalog') return;
+            w.terminate(); resultWorker=null; display(data);
         };
+        w.postMessage({type:'open',editable:true,wasm,grammar:stage.grammar});
     }
-    function open(next, delay = 0) {
-        const text = next ? next.grammar : el('grammar').value;
-        if (next === stage && text === grammarText && (timer || active)) return;
-        if (!next && text !== grammarText && !stage) { wantedSource = 1; sourceSymbols = []; }
-        clearTimeout(timer); active?.terminate(); active = null;
-        stage = next; grammarText = text; symbols = []; steps = []; scale = 1; ++request;
-        options(source, []); options(variant, []); emptyDrawing(); status('Reading grammar…');
-        el('variant-control').hidden = !stage; el('holds-key').hidden = !stage;
-        timer = setTimeout(() => {
-            timer = null;
-            try {
-                const w = active = new Worker(url);
-                w.onerror = event => { if (active === w) { pending = false; status(event.message || 'Diagram worker failed.'); } };
-                w.onmessage = ({data}) => {
-                    if (w !== active) return;
-                    if (data.type === 'catalog') { catalog(data); return; }
-                    if (data.request && data.request !== request) return;
-                    pending = false;
-                    if (data.type === 'error') { emptyDrawing(); status(data.message); }
-                    if (data.type === 'diagram') show(data);
-                };
-                w.postMessage({ type: 'open', wasm: el('wasm').textContent.trim(), grammar: text });
-            } catch (e) { status(String(e)); }
-        }, delay);
+    for (const [id,factor] of [['zoom-out',1/1.4],['zoom-fit',0],['zoom-in',1.4]]) {
+        el('result-'+id).onclick=()=>{scale=factor?Math.min(8,Math.max(.25,scale*factor)):1; fit();};
     }
-    layer.onchange = () => {
-        if (layer.selectedIndex === 0) open(null);
-        else { el('stages').selectedIndex = layer.selectedIndex-1; showStage(); }
-    };
-    el('svg-save').onclick = () => {
+    el('result-svg-save').onclick=()=>{
         if (!svg) return;
-        const exported = svg.cloneNode(true); exported.removeAttribute('style');
-        const payload = new XMLSerializer().serializeToString(exported);
-        const link = document.createElement('a');
-        const href = URL.createObjectURL(new Blob([payload], {type: 'image/svg+xml'}));
-        link.href = href; link.download = (stage ? 'refined' : 'input') + '-rule-' + (ruleIndex()+1) +
-            (steps.length ? '-expanded' : '') + '.svg';
-        link.click(); setTimeout(() => URL.revokeObjectURL(href), 1000);
+        const copy=svg.cloneNode(true); copy.removeAttribute('style'); saveSvg(copy,'result-rule-'+(currentRule+1));
     };
-    open(null);
-    return {
-        resetStages() { options(layer, [[0, 'Input grammar']]); open(null, 220); },
-        setStages(stages) { options(layer, [[0, 'Input grammar'], ...stages.map((s,i) => [i+1, s.name])]); },
-        selectStage(i) { layer.selectedIndex = i+1; open(stages[i]); }
-    };
+    return {loadInput,cancelInput,clearResult,showResult,updateMarks};
 })();
+diagram.loadInput('chain');

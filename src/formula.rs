@@ -137,6 +137,29 @@ impl Parser<'_> {
             }
             return Ok(x);
         }
+        // Qualitative modalities used in the paper, on finite Markov chains.
+        // A positive probability of staying in p forever requires reaching
+        // a closed p-region along a finite prefix consisting entirely of p.
+        if self.eat("G>0") {
+            let p = self.prefix()?;
+            let closed = Formula::Unary(
+                Unary::All,
+                Box::new(Formula::Unary(Unary::G, Box::new(p.clone()))),
+            );
+            let path = Formula::Binary(Binary::Until, Box::new(p), Box::new(closed));
+            return Ok(Formula::Unary(Unary::Exists, Box::new(path)));
+        }
+        for (token, quantifier, step) in [
+            ("X>0", Unary::Exists, Unary::X),
+            ("X=1", Unary::All, Unary::X),
+            ("F>0", Unary::Exists, Unary::F),
+            ("G=1", Unary::All, Unary::G),
+        ] {
+            if self.eat(token) {
+                let path = Formula::Unary(step, Box::new(self.prefix()?));
+                return Ok(Formula::Unary(quantifier, Box::new(path)));
+            }
+        }
         for (s, op) in [
             ("!", Unary::Not),
             ("-", Unary::Not),

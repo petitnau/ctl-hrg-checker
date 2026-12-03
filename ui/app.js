@@ -1,61 +1,105 @@
 const el = id => document.getElementById(id);
 const examples = EXAMPLE_GRAMMARS;
-const queries = { formula: 'AF c2', automaton: EXAMPLE_AUTOMATON };
+const preset=el('property-preset'), query=el('query');
 const workerUrl = URL.createObjectURL(new Blob([el('worker-source').textContent], { type: 'text/javascript' }));
-let worker, stages = [], mode = 'formula';
-el('grammar').value = examples.chain;
-function hint() {
-    el('query-hint').textContent = mode === 'formula'
-        ? 'Use c0, c1, … for colors. Nested path quantifiers are supported, e.g. AG EF c2.'
-        : 'Begin with all or exists, then list initial states, accepting states and guarded transitions.';
+let worker, stages = [], propertyFamily, listedProperties=[], previousChoice;
+const customQueries={formula:'', automaton:'all\ninitial 0\naccept 0\n0 * -> 0'};
+let grammarValid = false, inputPending = false, exampleName = 'chain';
+for (const [id,example] of Object.entries(examples)) el('example').add(new Option(example.name,id),el('example').lastElementChild);
+
+function propertyState() {
+    return {family:propertyFamily, choice:preset.value, text:query.value};
 }
-hint();
-function end(message) {
+function paperProperty() {
+    return listedProperties[preset.value];
+}
+function propertyLabel(p) { return typeof p==='string' ? p : p.label; }
+function chooseProperty(previousText) {
+    const p=paperProperty();
+    query.hidden = p!==undefined;
+    if (p!==undefined) query.value=typeof p==='string'?p:p.formula ?? p.automaton;
+    else {
+        const auto=preset.value==='automaton';
+        const prevAuto=/^(all|exists)(?:\s|$)/.test(previousText?.trim() || '');
+        query.value=previousText!==undefined && auto===prevAuto ? previousText : customQueries[preset.value];
+        query.placeholder=auto?'Büchi automaton':'AF c2';
+    }
+    previousChoice=preset.value;
+}
+function loadProperties(family,saved) {
+    propertyFamily=family;
+    listedProperties=[];
+    const seen=new Set(), groups=[];
+    function group(label,properties) {
+        const optgroup=document.createElement('optgroup'); optgroup.label=label;
+        for (const p of properties) {
+            const name=propertyLabel(p);
+            if (seen.has(name)) continue;
+            seen.add(name);
+            optgroup.append(new Option(name,listedProperties.length)); listedProperties.push(p);
+        }
+        if (optgroup.childElementCount) groups.push(optgroup);
+    }
+    const example=examples[family];
+    if (example) group(example.name,example.properties);
+    group(example?'Other paper properties':'Paper properties',Object.values(examples).flatMap(e=>e.properties));
+    preset.replaceChildren(...groups,new Option('Custom formula…','formula'),new Option('Custom Büchi automaton…','automaton'));
+    preset.value=saved?.choice ?? (example?'0':'formula');
+    chooseProperty(saved?.text);
+}
+preset.onchange=()=>{
+    if (Object.hasOwn(customQueries,previousChoice)) customQueries[previousChoice]=query.value;
+    edited(); chooseProperty(Object.hasOwn(customQueries,previousChoice)?undefined:query.value);
+    if (!query.hidden) query.focus({preventScroll:true});
+};
+function updateInitialVerdict() {
+    const out=el('initial-verdict'), stage=stages.at(-1);
+    out.replaceChildren();
+    out.hidden=!stage || Boolean(worker) || el('result').hidden;
+    if (out.hidden) return;
+    const marks=editor.initialVertices();
+    const outcomes=initialGraphOutcomes(stage,marks);
+    for (const sentence of familyVerdict(outcomes)) {
+        const line=document.createElement('span');
+        line.textContent=sentence; out.append(line);
+    }
+    out.title=marks.map(([r,v])=>'R'+r+' · v'+v).join(', ');
+}
+function updateCheck() { el('check').disabled = !grammarValid || inputPending || Boolean(worker); }
+function setGrammarValid(value) { grammarValid=value; updateCheck(); }
+function end(message = '') {
     if (worker) worker.terminate();
     worker = undefined;
     el('stop').hidden = true;
-    el('check').disabled = false;
+    updateCheck();
     el('status').textContent = message;
 }
 function edited() {
-    end('Ready to check.');
+    end();
     el('result').hidden = true;
     el('error').textContent = '';
-    stages = [];
-    diagram.resetStages();
+    stages = []; updateInitialVerdict();
+    diagram.clearResult();
 }
-el('grammar').oninput = () => { el('example').value = 'custom'; edited(); };
 el('query').oninput = edited;
-el('example').onchange = () => { el('grammar').value = examples[el('example').value]; edited(); };
-el('mode').onchange = () => {
-    edited(); queries[mode] = el('query').value; mode = el('mode').value;
-    el('query').value = queries[mode]; hint();
+el('example').onchange = () => diagram.loadInput(el('example').value);
+el('new-grammar').onclick = () => {
+    diagram.cancelInput();
+    editor.install({starts:[0], rules:[{symbol:0,arity:0,vertices:[],edges:[],holes:[]}]},[], 'custom');
 };
 function showStage() {
-    const s = stages[el('stages').selectedIndex];
-    diagram.selectStage(el('stages').selectedIndex);
-    el('output').textContent = s.grammar;
-    el('size').textContent = s.rules === 0 ? 'The grammar has no complete derivation.' :
-        s.rules + ' refined production' + (s.rules === 1 ? '.' : 's.') + ' Source productions are numbered from 1.';
-    el('rows').replaceChildren();
-    const labels = ['', 'All occurrences', 'No occurrences', 'Some occurrences'];
-    for (let i = 0; i < s.rows.length; i += 3) {
-        const row = el('rows').insertRow();
-        row.insertCell().textContent = s.rows[i];
-        row.insertCell().textContent = s.rows[i + 1];
-        const cell = row.insertCell(), mask = s.rows[i + 2];
-        cell.textContent = labels[mask]; cell.className = ['', 'all', 'none', 'some'][mask];
-    }
+    diagram.showResult(stages[el('stages').selectedIndex]);
 }
 el('stages').onchange = showStage;
 el('stop').onclick = () => { end('Stopped.'); el('result').hidden = true; };
 el('check').onclick = () => {
+    if (el('check').disabled) return;
     edited(); stages = []; el('stages').replaceChildren();
     let active;
-    const fail = message => { end('Check failed.'); el('error').textContent = message; };
+    const fail = message => { end(); el('error').textContent = message; };
     const direct = /^(all|exists)$/.test(el('query').value.trim().split(/\r?\n/)[0].trim());
-    if ((mode === 'automaton') !== direct) {
-        fail(mode === 'automaton' ? 'Start the automaton with all or exists on its own line.' : 'Enter a CTL* state formula.');
+    if ((preset.value==='automaton' || Boolean(paperProperty()?.automaton)) !== direct) {
+        fail(preset.value==='automaton' ? 'Start the automaton with all or exists on its own line.' : 'Enter a CTL* state formula.');
         return;
     }
     try { active = worker = new Worker(workerUrl); } catch (e) { fail(String(e)); return; }
@@ -66,15 +110,14 @@ el('check').onclick = () => {
         if (data.type === 'error') { fail(data.message); return; }
         if (data.type === 'stage') {
             stages.push(data); el('stages').add(new Option(data.name));
-            el('status').textContent = 'Recolored ' + data.name; return;
+            return;
         }
-        end('Check complete.'); diagram.setStages(stages); el('stages').selectedIndex = stages.length - 1;
-        showStage(); el('result').hidden = false;
+        stages.at(-1).catalog=data.catalog;
+        end(); el('stages').selectedIndex = stages.length - 1;
+        const stageSelect=el('stages');
+        stageSelect.lastElementChild.textContent=paperProperty()?.label || (direct?'Büchi automaton':query.value);
+        stageSelect.parentElement.hidden=stages.length<2;
+        el('result').hidden=false; updateInitialVerdict(); showStage();
     };
-    active.postMessage({ wasm: el('wasm').textContent.trim(), grammar: el('grammar').value, query: el('query').value });
-};
-el('save').onclick = () => {
-    const url = URL.createObjectURL(new Blob([el('output').textContent], { type: 'text/plain;charset=utf-8' }));
-    const link = document.createElement('a'); link.download = 'recolored.hrg'; link.href = url;
-    link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    active.postMessage({ wasm: el('wasm').textContent.trim(), grammar: editor.source(), query: el('query').value });
 };
