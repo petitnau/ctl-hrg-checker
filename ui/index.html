@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CTL* grammar checker</title>
+<style>
+:root { color-scheme:light; --ink:#102e32; --muted:#466164; --line:#c8d5cf; --paper:#f5f7f1; --teal:#09665b; font:16px/1.55 "Inter",system-ui,sans-serif; color:var(--ink);background:var(--paper) }
+*{box-sizing:border-box}body{margin:0}main{max-width:1140px;margin:auto;padding:clamp(24px,5vw,70px) clamp(16px,4vw,48px)}
+header{border-top:4px solid var(--teal);padding:25px 0 18px}h1{font-size:clamp(32px,5vw,54px);font-weight:600;letter-spacing:-.055em;line-height:1.06;margin:0 0 12px}
+p{margin:0;color:var(--muted)}button,select{font:inherit}label,.label{font-weight:650;display:block}button,select,textarea{border:1px solid var(--line);border-radius:5px}
+select,button{padding:7px 12px;color:var(--ink);background:white}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible {outline:3px solid #d79a31;outline-offset:2px}
+.inputs{display:grid;grid-template-columns:1.45fr 1fr;gap:16px}section.panel,.result{background:white;border:1px solid var(--line);padding:18px;border-radius:8px}
+.top,.actions,.result-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.top,.result-head{justify-content:space-between}.top{margin-bottom:10px}
+textarea,pre,code{font:14px/1.6 "IBM Plex Mono",ui-monospace,Menlo,monospace}
+textarea{resize:vertical;background:#f9fbf7;color:var(--ink);padding:12px;width:100%;min-height:148px;display:block;tab-size:2}
+.help{font-size:13px;margin:10px 0 0}.actions{margin:16px 0 26px}.primary{background:var(--teal);border-color:var(--teal);color:white;font-weight:650;padding:9px 19px}.status{color:var(--muted);font-size:14px}[role=alert]{white-space:pre-wrap;color:#9e3026}
+h2{font-size:23px;letter-spacing:-.025em;margin:0}.result-head{padding-bottom:12px}.stage-label{display:flex;align-items:center;gap:8px;font-size:14px}.stage-label select{max-width:min(50vw,370px)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 10px;text-align:left;border-bottom:1px solid #e0e8e1}th{background:#f1f5ed;color:var(--muted);font-weight:600}.all{color:#096247}.some{color:#825500}.none{color:#704a50}
+details{margin-top:15px}summary{cursor:pointer;color:var(--teal);font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:42vh;overflow:auto;padding:12px;background:var(--paper)}
+[hidden]{display:none!important}@media(max-width:720px){.inputs{grid-template-columns:1fr}.panel,.result{min-width:0}textarea{min-height:115px}.stage-label select{max-width:65vw}main{padding-top:24px}}
+
+.diagram-panel{margin:0 0 20px;border:1px solid var(--line);background:#fff;border-radius:8px;overflow:hidden}
+.diagram-head,.diagram-selectors,.diagram-bottom,.diagram-legend{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;padding:12px 18px}
+.diagram-head{justify-content:space-between;padding-top:17px}.diagram-selectors{background:#f7f9f5;border-block:1px solid var(--line)}
+.diagram-panel label{display:flex;gap:8px;align-items:center;font-size:14px}.diagram-panel select{max-width:min(65vw,320px);min-width:0}
+.diagram-canvas{max-height:510px;overflow:auto;background-color:#fbfcf9;background-image:radial-gradient(#d5dfd8 1px,transparent 1px);background-size:17px 17px}
+.diagram-canvas:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+#drawing{min-height:205px;width:max-content;min-width:100%;display:grid;place-items:center}
+#drawing svg{display:block;flex:none}#drawing [id^="hole-"]{cursor:pointer}#drawing [id^="hole-"]:hover polygon,#drawing [id^="hole-"]:hover path{stroke:#613b0d;stroke-width:2.6px}
+.diagram-legend{border-top:1px solid var(--line);padding-block:8px;font-size:12px;color:var(--muted);gap:6px 14px}
+.diagram-legend span{display:inline-flex;align-items:center;gap:5px}.diagram-legend i{display:inline-block;width:13px;height:13px;border:1.5px solid #506669;border-radius:50%;background:#e7efeb}
+.diagram-legend .port{background:#344c53;border-radius:0;transform:rotate(45deg);height:9px;width:9px}
+.diagram-legend .hole{border-radius:3px;width:17px;background:#ffebc9;border-color:#99713f}.diagram-legend .holds{background:white;border:3px double #087467}
+.diagram-legend .attachment{border:0;border-top:2px dashed #a58152;border-radius:0;background:none;width:18px;height:0}
+.diagram-bottom{background:#f7f9f5;justify-content:space-between}.diagram-bottom>div{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.diagram-tools{margin-left:auto;display:flex;gap:4px}.diagram-tools button{font-size:13px}
+.diagram-bottom select,.diagram-bottom button{font-size:14px}.diagram-message{padding:6px 18px;color:var(--muted);font-size:13px}
+#diagram-hint{font-size:13px;color:var(--muted)}footer details{font-size:12px}footer pre{font-size:11px}
+</style></head><body><main>
+<header><h1>CTL* grammar checker</h1><p>Check a temporal property at every vertex of a family of finite transition systems.</p></header>
+<div class="inputs">
+<section class="panel"><div class="top"><label for="grammar">Hyperedge replacement grammar</label>
+<select aria-label="Load example grammar" id="example"><option value="chain">Chain</option><option value="disconnected">Disconnected chain</option><option value="alias">Shared attachment</option><optgroup label="Paper benchmarks"><option value="ipv4_zeroconf">IPv4 zeroconf</option><option value="trees">Trees</option><option value="spgs">Series-parallel graphs</option><option value="sierp">Sierpiński triangles</option><option value="robbery">Bank attack trees</option><option value="dining_cryptographers">Dining cryptographers</option></optgroup><option value="custom" hidden>Custom grammar</option></select></div>
+<textarea id="grammar" spellcheck="false" aria-describedby="grammar-hint"></textarea>
+<p class="help" id="grammar-hint">One production per line. Symbol 0 is the default start symbol.</p></section>
+<section class="panel"><div class="top"><label for="query">Property</label>
+<select id="mode" aria-label="Property input type"><option value="formula">CTL* formula</option><option value="automaton">Büchi automaton</option></select></div>
+<textarea id="query" spellcheck="false" aria-describedby="query-hint">AF c2</textarea>
+<p class="help" id="query-hint"></p></section></div>
+<div class="actions"><button id="check" class="primary">Check property</button><button id="stop" hidden>Stop</button><span class="status" id="status" role="status">Runs locally in your browser.</span></div>
+<p id="error" role="alert"></p>
+<section class="diagram-panel" aria-labelledby="diagram-title"><div class="diagram-head"><h2 id="diagram-title">Grammar diagram</h2>
+<label>View <select id="diagram-layer"><option>Input grammar</option></select></label></div>
+<div class="diagram-selectors"><label>Source production <select id="source-rule"></select></label>
+<label id="variant-control" hidden>Refined rule <select id="variant-rule"></select></label>
+<div class="diagram-tools"><button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-fit">Fit</button><button id="zoom-in" aria-label="Zoom in">+</button><button id="svg-save" disabled>Save SVG</button></div></div>
+<div class="diagram-message" id="diagram-status" role="status"></div>
+<div id="diagram-canvas" class="diagram-canvas" tabindex="0" aria-label="Scrollable production diagram"><div id="drawing"></div></div>
+<div class="diagram-legend"><span><i></i>Vertex</span><span><i class="port"></i>External port</span><span><i class="hole"></i>Hyperedge</span><span><i class="attachment"></i>Numbered attachment</span><span id="holds-key" hidden><i class="holds"></i>Satisfies property</span></div>
+<div class="diagram-bottom"><div id="expand-controls"><label>Hyperedge <select id="frontier"></select></label>
+<label>Replace with <select id="expansion-rule"></select></label><button id="expand">Expand</button></div>
+<span id="diagram-hint"></span><button id="undo-step" hidden>Undo expansion</button></div></section>
+<section class="result" id="result" hidden><div class="result-head"><h2>Vertex results</h2><label class="stage-label">Property <select id="stages"></select></label></div>
+<table><thead><tr><th>Source production</th><th>Vertex</th><th>Holds in</th></tr></thead><tbody id="rows"></tbody></table>
+<p class="help" id="size"></p>
+<details><summary>Recolored grammar</summary><pre id="output"></pre><button id="save">Download .hrg</button></details></section>
+<footer><details><summary>Diagram renderer credits</summary><pre>THIRD_PARTY_NOTICES</pre></details></footer>
+</main>
+<script type="application/octet-stream" id="wasm">WASM_BASE64</script>
+<script type="text/plain" id="worker-source">WORKER_SOURCE</script>
+<script type="text/plain" id="viz-source">VIZ_SOURCE</script>
+<script>APP_SOURCE</script>
+<script>DIAGRAM_SOURCE</script>
+</body></html>
