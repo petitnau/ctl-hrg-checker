@@ -1,5 +1,7 @@
 # CTL* grammar checker
 
+[Run the checker in your browser](https://petitnau.github.io/ctl-hrg-checker/)
+
 Open `web/index.html` to try the checker, or copy that single file to a static website. It embeds the Rust checker, the Graphviz renderer, and the examples, including all six benchmark grammars from the paper. Checking and drawing both run offline in the browser. Stop terminates an active property check.
 
 ## Explore a grammar
